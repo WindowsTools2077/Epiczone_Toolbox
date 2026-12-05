@@ -10,7 +10,7 @@
 
 <p align="center">
   <img src="https://img.shields.io/badge/Windows-10%20%7C%2011-0078D6?logo=windows&logoColor=white" alt="Windows 10 | 11">
-  <img src="https://img.shields.io/badge/Version-1.2-9b59ff" alt="v1.2">
+  <img src="https://img.shields.io/badge/Version-1.3-9b59ff" alt="v1.3">
   <img src="https://img.shields.io/badge/PowerShell-5.1-5391FE?logo=powershell&logoColor=white" alt="PowerShell 5.1">
   <img src="https://img.shields.io/badge/Runs%20as-Administrator-9b59ff" alt="Runs as administrator">
   <img src="https://img.shields.io/badge/Installer-.exe-ffd24f" alt="Installer exe">
@@ -86,7 +86,7 @@ Download `EpicZoneToolbox.ps1`, right-click it → **Run with PowerShell**.
 | 📦 | **DOWNLOAD** | Install apps with a queue, **live MB/s**, parallel direct downloads, update check, GPU driver checks (NVIDIA / Intel / AMD), live search |
 | 🗑️ | **UNINSTALL** | Remove normal programs and Windows (UWP) apps, **RECOMMENDED** button for bloat, Norton / McAfee and OEM trial software |
 | 🎮 | **GPU ASSIGN** | Choose which graphics card each app uses |
-| 🧰 | **TOOLS** | Right-click helpers, win+r shortcuts, Arabic paste, Genshin skipper, external scripts |
+| 🧰 | **TOOLS** | Right-click helpers, win+r shortcuts, Arabic paste, Genshin skipper, **Desktop Shelf**, external scripts |
 
 <details>
 <summary><b>🤖 AI TWEAKER in detail</b></summary>
@@ -138,6 +138,24 @@ Download `EpicZoneToolbox.ps1`, right-click it → **Run with PowerShell**.
 </details>
 
 <details>
+<summary><b>🗂️ Desktop Shelf in detail (new)</b></summary>
+
+<br>
+
+- A slim **handle on the edge of your screen**: hover it and the shelf slides out. Drop files or folders in, drag them out later, remove one with the small red **x**, or press **Clear**
+- `Ctrl+V` pastes copied files and pictures while the mouse is over it
+- **Hold the top bar and slide it** to the left or right edge of any monitor. It snaps to the nearer side and remembers where you left it
+- **Hides itself** while a game, video or `F11` browser is full screen
+- Rounded-square tiles with big, sharp icons. Pictures, videos and PDFs show a real **thumbnail**; zip / 7z / js and other types get the icon Windows uses for them
+- **Hold right-click on a picture or `.ico`** to zoom it, mouse wheel zooms more
+- Accent colour swatches change the shelf live
+- Settings: **Shelf size** `100% / 125% / 150%`, **Tray thickness** `1-3`, **Handle thickness** `1-3`, **Open delay** (ms), **Corner roundness** `0-100`
+- A desktop shortcut is made when you switch it on; the refresh arrow next to the toggle rebuilds it
+- Built on your PC as a small `EpicZoneShelf.exe` (no PowerShell process) and rebuilds itself when the toolbox is newer
+
+</details>
+
+<details>
 <summary><b>🎛️ App features</b></summary>
 
 <br>
@@ -154,7 +172,25 @@ Download `EpicZoneToolbox.ps1`, right-click it → **Run with PowerShell**.
 
 ---
 
-## 🆕 What's new in 1.2
+## 🆕 What's new in 1.3
+
+<details open>
+<summary><b>Changelog since 1.2</b></summary>
+
+<br>
+
+**Desktop Shelf** (new, Tools tab)
+- Edge handle + slide-out shelf, drag files in and out, `Ctrl+V` paste, move left / right with snap, hides in full screen
+- Big sharp icons, real thumbnails, right-click-hold zoom on pictures / `.ico`
+- Settings for size, tray / handle thickness, open delay and roundness
+
+**Easy Execute**
+- Helper programs are compiled on your PC (fewer Defender alerts); short names `pow`, `cmd`, `reg`, `serv`, `tsk`, `msc`, `epic` with Admin / Limited choice
+
+
+</details>
+
+## 🕘 Older: 1.2
 
 <details>
 <summary><b>Changelog since 1.1</b></summary>
@@ -217,6 +253,7 @@ Download `EpicZoneToolbox.ps1`, right-click it → **Run with PowerShell**.
 | `run.ps1` | The one-line launcher used by `irm ... \| iex` |
 | `EpicZoneToolbox.exe` | Launcher that runs the app as its own taskbar app |
 | `EpicZoneToolbox_Setup.exe` | Installer (choose folder + shortcuts + uninstall entry) |
+| `EpicZoneShelf.exe` | Desktop Shelf, built on your PC the first time you switch it on |
 | `assets/` | Logo and profile picture |
 
 ---
