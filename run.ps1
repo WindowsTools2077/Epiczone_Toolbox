@@ -1,7 +1,7 @@
-# EPICZONE TOOLBOX <3  v1.2 - one-line launcher:  irm https://raw.githubusercontent.com/WindowsTools2077/Epiczone_Toolbox/main/run.ps1 | iex
+# EPICZONE TOOLBOX <3  v1.3 - one-line launcher:  irm https://raw.githubusercontent.com/WindowsTools2077/Epiczone_Toolbox/main/run.ps1 | iex
 # Downloads the toolbox to a temp folder, runs it as admin, and deletes the download when the toolbox is closed.
 $ErrorActionPreference = 'Stop'
-$ver = '1.2'
+$ver = '1.3'
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 $url = 'https://raw.githubusercontent.com/WindowsTools2077/Epiczone_Toolbox/main/EpicZoneToolbox.ps1'
 $dir = Join-Path $env:TEMP ('EpicZoneToolbox_run_' + [Guid]::NewGuid().ToString('N').Substring(0, 8))
