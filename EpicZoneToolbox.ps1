@@ -5457,7 +5457,7 @@ public sealed class ShelfForm : Form
         int last = Math.Min(items.Count, offset + MaxTiles);
         using (StringFormat cf = new StringFormat { Alignment = StringAlignment.Center, Trimming = StringTrimming.EllipsisCharacter })
         using (Pen ring = new Pen(accent, 3f))
-        using (Pen ringHot = new Pen(Color.FromArgb(255, Math.Min(255, accent.R + 70), Math.Min(255, accent.G + 70), Math.Min(255, accent.B + 70)), 3f))
+        using (Pen ringHot = new Pen(Color.FromArgb(255, Math.Min(255, accent.R + 70), Math.Min(255, accent.G + 70), Math.Min(255, accent.B + 70)), 2f))
         using (SolidBrush fill = new SolidBrush(Color.FromArgb(24, 24, 28)))
         using (SolidBrush txt = new SolidBrush(Color.FromArgb(170, 170, 180)))
         using (SolidBrush red = new SolidBrush(Color.FromArgb(235, 40, 40)))
@@ -5641,8 +5641,98 @@ using System.Windows.Forms;
 // picture / file. When it is open, hold the top bar (the grip) with the left mouse button to slide it left or right; on release it snaps to the nearer side.
 // While you hold a file near the handle it leans out a little to help you. Only paths are stored (%AppData%\EpicZoneToolbox\shelf.txt).
 // Drawn on a per-pixel-alpha layered window, so every edge is anti-aliased.
+// big preview shown while the right mouse button is held on a picture / .ico tile
+public sealed class ZoomForm : Form
+{
+    public Bitmap Img;
+    public Color Edge = Color.FromArgb(155, 107, 255);
+    protected override CreateParams CreateParams { get { CreateParams cp = base.CreateParams; cp.ExStyle |= 0x80 | 0x08000000 | 0x20; return cp; } }   // tool window, never activated, clicks pass through
+    protected override bool ShowWithoutActivation { get { return true; } }
+    public ZoomForm()
+    {
+        FormBorderStyle = FormBorderStyle.None; ShowInTaskbar = false; TopMost = true; StartPosition = FormStartPosition.Manual;
+        BackColor = Color.FromArgb(14, 12, 22); DoubleBuffered = true;
+    }
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        Graphics g = e.Graphics;
+        g.Clear(BackColor);
+        if (Img != null)
+        {
+            g.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.HighQualityBicubic;
+            g.PixelOffsetMode = System.Drawing.Drawing2D.PixelOffsetMode.Half;
+            g.DrawImage(Img, new Rectangle(6, 6, Width - 12, Height - 12));
+        }
+        using (Pen pn = new Pen(Edge, 2f)) g.DrawRectangle(pn, 1, 1, Width - 3, Height - 3);
+    }
+}
+
 public sealed class ShelfForm : Form
 {
+    ZoomForm zoom;
+    Bitmap zoomBmp;
+    float zf = 1f;
+    static readonly string[] ZoomExts = new string[] { ".jpg", ".jpeg", ".jfif", ".png", ".gif", ".bmp", ".tif", ".tiff", ".ico" };
+
+    // the biggest frame of an .ico (PNG frames are read directly, the system decoder garbles them)
+    static Bitmap LoadIco(string path)
+    {
+        byte[] d = File.ReadAllBytes(path);
+        int n = BitConverter.ToUInt16(d, 4), best = -1, bestW = -1;
+        for (int i = 0; i < n; i++) { int w = d[6 + 16 * i]; if (w == 0) w = 256; if (w > bestW) { bestW = w; best = i; } }
+        if (best < 0) return null;
+        int size = BitConverter.ToInt32(d, 6 + 16 * best + 8), off = BitConverter.ToInt32(d, 6 + 16 * best + 12);
+        byte[] fr = new byte[size]; Array.Copy(d, off, fr, 0, size);
+        if (size > 8 && fr[0] == 0x89 && fr[1] == 0x50) { using (MemoryStream ms = new MemoryStream(fr)) using (Image im = Image.FromStream(ms)) return new Bitmap(im); }
+        byte[] one = new byte[6 + 16 + size];
+        Array.Copy(d, 0, one, 0, 6); one[4] = 1; one[5] = 0;
+        Array.Copy(d, 6 + 16 * best, one, 6, 16);
+        BitConverter.GetBytes(22).CopyTo(one, 6 + 12);
+        Array.Copy(fr, 0, one, 22, size);
+        using (MemoryStream ms2 = new MemoryStream(one)) using (Icon ic = new Icon(ms2)) return ic.ToBitmap();
+    }
+
+    void StartZoom(Point wp)
+    {
+        try
+        {
+            if (curO < 0.9f) return;
+            int idx = HitTile(ToPanel(wp));
+            if (idx < 0 || idx >= items.Count) return;
+            string p = items[idx];
+            string ext = Path.GetExtension(p).ToLowerInvariant();
+            if (Array.IndexOf(ZoomExts, ext) < 0 || !File.Exists(p)) return;
+            Bitmap b;
+            if (ext == ".ico") b = LoadIco(p);
+            else { using (FileStream fs = new FileStream(p, FileMode.Open, FileAccess.Read, FileShare.ReadWrite)) using (Image im = Image.FromStream(fs, false, false)) b = new Bitmap(im); }
+            if (b == null) return;
+            StopZoom();
+            zoomBmp = b; zf = 1f;
+            if (zoom == null) { zoom = new ZoomForm(); }
+            zoom.Edge = accent;
+            ShowZoom();
+        }
+        catch { StopZoom(); }
+    }
+    void ShowZoom()
+    {
+        if (zoomBmp == null || zoom == null) return;
+        Rectangle wa = scr.WorkingArea;
+        double fit = Math.Min((wa.Width * 0.78 - 12) / zoomBmp.Width, (wa.Height * 0.78 - 12) / zoomBmp.Height);
+        fit = Math.Min(fit, 6.0);           // small pictures / icons are blown up to a useful size
+        double f = Math.Max(0.1, fit * zf);
+        int w = (int)Math.Round(zoomBmp.Width * f) + 12, h = (int)Math.Round(zoomBmp.Height * f) + 12;
+        w = Math.Min(w, wa.Width); h = Math.Min(h, wa.Height);
+        zoom.Img = zoomBmp;
+        zoom.SetBounds(wa.Left + (wa.Width - w) / 2, wa.Top + (wa.Height - h) / 2, w, h);
+        if (!zoom.Visible) zoom.Show(); else zoom.Invalidate();
+    }
+    void StopZoom()
+    {
+        try { if (zoom != null) { zoom.Hide(); zoom.Img = null; } } catch { }
+        if (zoomBmp != null) { zoomBmp.Dispose(); zoomBmp = null; Trim(); }
+    }
+
     const int HandleLen = 105, Cell = 76, PreV = 26, PostV = 26, PreH = 14, PostH = 72, Ring = 50;
     const int HideMs = 90;
     const int WS_EX_LAYERED = 0x80000, WS_EX_TOOLWINDOW = 0x80, WS_EX_NOACTIVATE = 0x08000000, WM_HOTKEY = 0x0312;
@@ -5691,6 +5781,9 @@ public sealed class ShelfForm : Form
     float sc = 1f;
     DateTime scStamp = DateTime.MinValue;
     readonly string scaleFile;
+    int rnd = 28;
+    DateTime rStamp = DateTime.MinValue;
+    float Rad { get { return Math.Max(0f, (Ring / 2f) * rnd / 100f); } }
     float th = 1f, hth = 2f;
     int dwell = 80;
     DateTime hStamp = DateTime.MinValue, dStamp = DateTime.MinValue;
@@ -5832,11 +5925,12 @@ public sealed class ShelfForm : Form
     {
         hth = ReadNum(Path.Combine(dataDir, "shelf.handle"), hth, 1f, 3f, ref hStamp);
         dwell = (int)ReadNum(Path.Combine(dataDir, "shelf.delay"), dwell, 0f, 3000f, ref dStamp);
+        rnd = (int)ReadNum(Path.Combine(dataDir, "shelf.round"), rnd, 0f, 100f, ref rStamp);
     }
     bool MoreChanged()
     {
-        string a = Path.Combine(dataDir, "shelf.handle"), b = Path.Combine(dataDir, "shelf.delay");
-        return (File.Exists(a) && File.GetLastWriteTimeUtc(a) != hStamp) || (File.Exists(b) && File.GetLastWriteTimeUtc(b) != dStamp);
+        string a = Path.Combine(dataDir, "shelf.handle"), b = Path.Combine(dataDir, "shelf.delay"), c = Path.Combine(dataDir, "shelf.round");
+        return (File.Exists(a) && File.GetLastWriteTimeUtc(a) != hStamp) || (File.Exists(b) && File.GetLastWriteTimeUtc(b) != dStamp) || (File.Exists(c) && File.GetLastWriteTimeUtc(c) != rStamp);
     }
 
     void LoadThick()
@@ -5976,7 +6070,7 @@ public sealed class ShelfForm : Form
         if (Vert) return new Rectangle(t.X + (Depth - Ring) / 2, t.Y + 4, Ring, Ring);
         return new Rectangle(t.X + (Cell - Ring) / 2, 14, Ring, Ring);
     }
-    Rectangle XRect(int i) { Rectangle r = RingRect(i); return new Rectangle(r.Right - 12, r.Y - 4, 16, 16); }
+    Rectangle XRect(int i) { Rectangle r = RingRect(i); return new Rectangle(r.Right - 9, r.Y - 5, 15, 15); }
     Rectangle GripRect() { return new Rectangle(0, 0, Depth - 30, PreV); }
     Rectangle QuitRect() { return new Rectangle((Vert ? Depth : ContentLen) - 24, 6, 16, 16); }
     Rectangle ClearRect()
@@ -5997,6 +6091,7 @@ public sealed class ShelfForm : Form
     {
         long now = clock.ElapsedMilliseconds;
         if (initR > 0) { initR--; Render(); }
+        if (zoomBmp != null && (GetAsyncKeyState(2) & 0x8000) == 0) StopZoom();   // safety: right button let go somewhere else
         long dt = Math.Max(1, now - lastTick); lastTick = now;
         // hide the shelf while a full-screen app / game is in front, show it again afterwards
         if (now - lastFs > 400)
@@ -6220,6 +6315,7 @@ public sealed class ShelfForm : Form
         if (d > r.Width) d = r.Width;
         if (d > r.Height) d = r.Height;
         GraphicsPath p = new GraphicsPath();
+        if (d < 1f) { p.AddRectangle(r); return p; }
         p.AddArc(r.X, r.Y, d, d, 180, 90);
         p.AddArc(r.Right - d, r.Y, d, d, 270, 90);
         p.AddArc(r.Right - d, r.Bottom - d, d, d, 0, 90);
@@ -6239,7 +6335,9 @@ public sealed class ShelfForm : Form
             SHGetFileInfo(path, 0, ref fi, (uint)Marshal.SizeOf(fi), 0x100);   // SHGFI_ICON | SHGFI_LARGEICON
             if (fi.hIcon != IntPtr.Zero)
             {
-                using (Icon ic = Icon.FromHandle(fi.hIcon)) bmp = ic.ToBitmap();
+                Bitmap raw = BitmapFromIcon(fi.hIcon);
+                if (raw != null) bmp = TrimIcon(raw);          // zoom to the drawn part, same size as the big icons
+                else { using (Icon ic = Icon.FromHandle(fi.hIcon)) bmp = ic.ToBitmap(); }
                 DestroyIcon(fi.hIcon);
             }
         }
@@ -6279,7 +6377,6 @@ public sealed class ShelfForm : Form
             byte[] buf = new byte[w * ht * 4];
             dc = GetDC(IntPtr.Zero);
             if (GetDIBits(dc, h, 0, (uint)ht, buf, ref bi, 0) == 0) return null;
-            if ((flags & 8) != 0) { for (int k = 3; k < buf.Length; k += 4) buf[k] = 255; }   // thumbnails are solid pictures
             Bitmap res = new Bitmap(w, ht, PixelFormat.Format32bppArgb);
             BitmapData bd = res.LockBits(new Rectangle(0, 0, w, ht), ImageLockMode.WriteOnly, PixelFormat.Format32bppArgb);
             Marshal.Copy(buf, 0, bd.Scan0, buf.Length);
@@ -6290,6 +6387,156 @@ public sealed class ShelfForm : Form
         finally { if (dc != IntPtr.Zero) ReleaseDC(IntPtr.Zero, dc); if (h != IntPtr.Zero) DeleteObject(h); if (f != null) { try { Marshal.ReleaseComObject(f); } catch { } } }
     }
 
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern uint PrivateExtractIcons(string file, int index, int cx, int cy, IntPtr[] icons, int[] ids, uint n, uint flags);
+    [StructLayout(LayoutKind.Sequential)] struct ICONINFO { public bool fIcon; public int xHot, yHot; public IntPtr hbmMask, hbmColor; }
+    [DllImport("user32.dll")] static extern bool GetIconInfo(IntPtr h, out ICONINFO ii);
+
+    static Bitmap BitmapFromHbm(IntPtr h)
+    {
+        IntPtr dc = IntPtr.Zero;
+        try
+        {
+            DIBS d = new DIBS();
+            if (GetObjectDib(h, Marshal.SizeOf(typeof(BMP)), ref d) == 0) return null;
+            int w = d.bm.bmWidth, ht = d.bm.bmHeight;
+            if (w <= 0 || ht <= 0 || w > 2048 || ht > 2048) return null;
+            BIH bi = new BIH(); bi.biSize = 40; bi.biWidth = w; bi.biHeight = -ht; bi.biPlanes = 1; bi.biBitCount = 32; bi.biCompression = 0;
+            byte[] buf = new byte[w * ht * 4];
+            dc = GetDC(IntPtr.Zero);
+            if (GetDIBits(dc, h, 0, (uint)ht, buf, ref bi, 0) == 0) return null;
+            Bitmap res = new Bitmap(w, ht, PixelFormat.Format32bppArgb);
+            BitmapData bd = res.LockBits(new Rectangle(0, 0, w, ht), ImageLockMode.WriteOnly, PixelFormat.Format32bppArgb);
+            Marshal.Copy(buf, 0, bd.Scan0, buf.Length);
+            res.UnlockBits(bd);
+            return res;
+        }
+        catch { return null; }
+        finally { if (dc != IntPtr.Zero) ReleaseDC(IntPtr.Zero, dc); }
+    }
+
+    static Bitmap BitmapFromIcon(IntPtr hIcon)
+    {
+        ICONINFO ii;
+        if (!GetIconInfo(hIcon, out ii)) return null;
+        try
+        {
+            if (ii.hbmColor == IntPtr.Zero) return null;
+            Bitmap c = BitmapFromHbm(ii.hbmColor);
+            if (c == null) return null;
+            int op, tr, tot; AlphaStats(c, out op, out tr, out tot);
+            if (op == 0 && ii.hbmMask != IntPtr.Zero)   // old style icon: transparency lives in the mask
+            {
+                Bitmap m = BitmapFromHbm(ii.hbmMask);
+                if (m != null && m.Width == c.Width && m.Height >= c.Height)
+                {
+                    BitmapData cd = c.LockBits(new Rectangle(0, 0, c.Width, c.Height), ImageLockMode.ReadWrite, PixelFormat.Format32bppArgb);
+                    BitmapData md = m.LockBits(new Rectangle(0, 0, m.Width, m.Height), ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb);
+                    try
+                    {
+                        byte[] cp = new byte[cd.Stride * c.Height]; Marshal.Copy(cd.Scan0, cp, 0, cp.Length);
+                        byte[] mp = new byte[md.Stride * m.Height]; Marshal.Copy(md.Scan0, mp, 0, mp.Length);
+                        for (int y = 0; y < c.Height; y++) for (int x = 0; x < c.Width; x++) cp[y * cd.Stride + x * 4 + 3] = (byte)(mp[y * md.Stride + x * 4] > 127 ? 0 : 255);
+                        Marshal.Copy(cp, 0, cd.Scan0, cp.Length);
+                    }
+                    finally { c.UnlockBits(cd); m.UnlockBits(md); }
+                }
+                if (m != null) m.Dispose();
+            }
+            return c;
+        }
+        finally { if (ii.hbmColor != IntPtr.Zero) DeleteObject(ii.hbmColor); if (ii.hbmMask != IntPtr.Zero) DeleteObject(ii.hbmMask); }
+    }
+
+    static string RegIconSpec(string ext)
+    {
+        try
+        {
+            List<string> progs = new List<string>();
+            using (Microsoft.Win32.RegistryKey k = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Explorer\FileExts\" + ext + @"\UserChoice"))
+                if (k != null) { string v = k.GetValue("ProgId") as string; if (!string.IsNullOrEmpty(v)) progs.Add(v); }
+            using (Microsoft.Win32.RegistryKey k = Microsoft.Win32.Registry.ClassesRoot.OpenSubKey(ext))
+                if (k != null) { string v = k.GetValue("") as string; if (!string.IsNullOrEmpty(v)) progs.Add(v); }
+            foreach (string pr in progs)
+                using (Microsoft.Win32.RegistryKey k = Microsoft.Win32.Registry.ClassesRoot.OpenSubKey(pr + @"\DefaultIcon"))
+                    if (k != null) { string v = k.GetValue("") as string; if (!string.IsNullOrEmpty(v)) return v; }
+            using (Microsoft.Win32.RegistryKey k = Microsoft.Win32.Registry.ClassesRoot.OpenSubKey(@"SystemFileAssociations\" + ext + @"\DefaultIcon"))
+                if (k != null) { string v = k.GetValue("") as string; if (!string.IsNullOrEmpty(v)) return v; }
+        }
+        catch { }
+        return null;
+    }
+
+    static Bitmap ExtractBig(string file, int idx)
+    {
+        int[] sizes = new int[] { 256, 128, 64, 48, 32 };
+        foreach (int sz in sizes)
+        {
+            IntPtr[] hi = new IntPtr[1]; int[] id = new int[1];
+            uint n = PrivateExtractIcons(file, idx, sz, sz, hi, id, 1, 0);
+            if (n == 0 || n == 0xFFFFFFFF || hi[0] == IntPtr.Zero) continue;
+            Bitmap bm = BitmapFromIcon(hi[0]);
+            DestroyIcon(hi[0]);
+            if (bm != null) return bm;
+        }
+        return null;
+    }
+
+    // a shortcut: read the icon it points to (its own icon location, or the program it starts) instead of asking the shell cache
+    static Bitmap LnkIcon(string lnk)
+    {
+        try
+        {
+            Type t = Type.GetTypeFromProgID("WScript.Shell");
+            object sh = Activator.CreateInstance(t);
+            object sc = t.InvokeMember("CreateShortcut", BindingFlags.InvokeMethod, null, sh, new object[] { lnk });
+            string loc = (string)sc.GetType().InvokeMember("IconLocation", BindingFlags.GetProperty, null, sc, null);
+            string target = (string)sc.GetType().InvokeMember("TargetPath", BindingFlags.GetProperty, null, sc, null);
+            string file = loc; int idx = 0;
+            if (!string.IsNullOrEmpty(loc))
+            {
+                int c = loc.LastIndexOf(',');
+                if (c > 0) { int n; if (int.TryParse(loc.Substring(c + 1).Trim(), out n)) { idx = n; file = loc.Substring(0, c); } }
+                file = Environment.ExpandEnvironmentVariables(file.Trim().Trim('"'));
+            }
+            if (string.IsNullOrEmpty(file) || !File.Exists(file)) { file = target; idx = 0; }
+            if (!string.IsNullOrEmpty(file) && File.Exists(file)) return ExtractBig(file, idx);
+        }
+        catch { }
+        return null;
+    }
+
+    // the icon Windows itself uses for this file type: registry DefaultIcon = "some.dll,number"
+    static Bitmap RegIcon(string ext)
+    {
+        try
+        {
+            if (string.IsNullOrEmpty(ext) || ext == ".exe" || ext == ".lnk" || ext == ".ico" || ext == ".dll" || ext == ".url") return null;
+            string spec = RegIconSpec(ext);
+            if (spec == null) return null;
+            string v = Environment.ExpandEnvironmentVariables(spec.Trim());
+            int idx = 0, comma = v.LastIndexOf(',');
+            string file = v;
+            if (comma > 0) { int n0; if (int.TryParse(v.Substring(comma + 1).Trim(), out n0)) { idx = n0; file = v.Substring(0, comma); } }
+            file = file.Trim().Trim('"');
+            if (file.Length == 0 || file.Contains("%1")) return null;
+            if (!File.Exists(file)) { string sys = Path.Combine(Environment.SystemDirectory, file); if (File.Exists(sys)) file = sys; else return null; }
+            int[] sizes = new int[] { 256, 128, 64, 48, 32 };
+            foreach (int sz in sizes)
+            {
+                IntPtr[] hi = new IntPtr[1]; int[] id = new int[1];
+                uint n = PrivateExtractIcons(file, idx, sz, sz, hi, id, 1, 0);
+                if (n == 0 || n == 0xFFFFFFFF || hi[0] == IntPtr.Zero) continue;
+                Bitmap bm = BitmapFromIcon(hi[0]);
+                DestroyIcon(hi[0]);
+                if (bm != null) return bm;
+            }
+        }
+        catch { }
+        return null;
+    }
+
+    static readonly string[] ThumbExts = new string[] { ".jpg", ".jpeg", ".jfif", ".png", ".gif", ".bmp", ".webp", ".tif", ".tiff", ".heic", ".avif", ".svg", ".psd", ".mp4", ".mkv", ".avi", ".mov", ".wmv", ".webm", ".m4v", ".flv", ".mpg", ".mpeg", ".pdf" };
+
     void AskBig(string p)
     {
         if (asked.ContainsKey(p)) return;
@@ -6297,16 +6544,139 @@ public sealed class ShelfForm : Form
         Thread t = new Thread(delegate ()
         {
             Bitmap b = null; bool tb = false;
+            for (int att = 0; att < 4 && b == null; att++)   // the shell is sometimes not ready the first moments after a drop: try again
+            {
+            if (att > 0) Thread.Sleep(600);
             try
             {
-                b = ShellImage(p, 8, 128);                 // thumbnail only
-                if (b != null) tb = true; else b = ShellImage(p, 4, 96);   // else the big icon
+                b = (Array.IndexOf(ThumbExts, Path.GetExtension(p).ToLowerInvariant()) >= 0 && File.Exists(p)) ? ShellImage(p, 8, 128) : null;   // real thumbnails only for pictures, videos, pdf; everything else uses its icon
+                if (b != null)
+                {
+                    int op, tr, tot; AlphaStats(b, out op, out tr, out tot);
+                    bool iconLike = (op > 0 && tr > tot / 4) || LooksLikeIconOnBlack(b);   // the shell gave a small icon on a big empty canvas
+                    if (iconLike) { b.Dispose(); b = ShellImage(p, 4, 256); if (b != null) b = TrimIcon(b); tb = false; }
+                    else { ForceOpaque(b); tb = true; }
+                }
+                else
+                {
+                    string pext = Path.GetExtension(p).ToLowerInvariant();
+                    Bitmap rb = (pext == ".lnk") ? LnkIcon(p) : RegIcon(pext);
+                    if (rb != null) b = TrimIcon(rb);
+                    else { b = ShellImage(p, 4, 256); if (b != null) b = TrimIcon(b); }   // else the big icon, cut to its drawn part so small icons fill the square
+                }
             }
             catch { }
+            }
             if (b == null) return;
             try { BeginInvoke(new MethodInvoker(delegate { thumbs[p] = b; isThumb[p] = tb; Render(); })); } catch { }
         });
         t.IsBackground = true; t.SetApartmentState(ApartmentState.STA); t.Start();
+    }
+
+    static void AlphaStats(Bitmap b, out int opaque, out int transparent, out int total)
+    {
+        opaque = 0; transparent = 0; total = b.Width * b.Height;
+        BitmapData bd = b.LockBits(new Rectangle(0, 0, b.Width, b.Height), ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb);
+        try
+        {
+            byte[] px = new byte[bd.Stride * b.Height]; Marshal.Copy(bd.Scan0, px, 0, px.Length);
+            for (int y = 0; y < b.Height; y++) for (int x = 0; x < b.Width; x++) { byte a = px[y * bd.Stride + x * 4 + 3]; if (a > 16) opaque++; else transparent++; }
+        }
+        finally { b.UnlockBits(bd); }
+    }
+    static bool LooksLikeIconOnBlack(Bitmap b)
+    {
+        int w = b.Width, h = b.Height;
+        BitmapData bd = b.LockBits(new Rectangle(0, 0, w, h), ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb);
+        try
+        {
+            byte[] px = new byte[bd.Stride * h]; Marshal.Copy(bd.Scan0, px, 0, px.Length);
+            int minx = w, miny = h, maxx = -1, maxy = -1, dark = 0;
+            for (int y = 0; y < h; y++) for (int x = 0; x < w; x++)
+            {
+                int i = y * bd.Stride + x * 4; int m = Math.Max(px[i], Math.Max(px[i + 1], px[i + 2]));
+                if (m > 40) { if (x < minx) minx = x; if (x > maxx) maxx = x; if (y < miny) miny = y; if (y > maxy) maxy = y; } else dark++;
+            }
+            if (maxx < 0) return false;
+            return dark > w * h / 2 && (maxx - minx + 1) < w * 0.62 && (maxy - miny + 1) < h * 0.62;
+        }
+        finally { b.UnlockBits(bd); }
+    }
+    static void ForceOpaque(Bitmap b)
+    {
+        BitmapData bd = b.LockBits(new Rectangle(0, 0, b.Width, b.Height), ImageLockMode.ReadWrite, PixelFormat.Format32bppArgb);
+        try
+        {
+            byte[] px = new byte[bd.Stride * b.Height]; Marshal.Copy(bd.Scan0, px, 0, px.Length);
+            for (int y = 0; y < b.Height; y++) for (int x = 0; x < b.Width; x++) px[y * bd.Stride + x * 4 + 3] = 255;
+            Marshal.Copy(px, 0, bd.Scan0, px.Length);
+        }
+        finally { b.UnlockBits(bd); }
+    }
+
+    // an icon often has empty margin or is only a small drawing: cut to what is drawn, scale to fill, sharpen a little
+    static Bitmap TrimIcon(Bitmap b)
+    {
+        try
+        {
+            int w = b.Width, h = b.Height;
+            BitmapData bd = b.LockBits(new Rectangle(0, 0, w, h), ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb);
+            byte[] px = new byte[bd.Stride * h];
+            Marshal.Copy(bd.Scan0, px, 0, px.Length);
+            int st = bd.Stride;
+            b.UnlockBits(bd);
+            bool anyA = false;
+            for (int y = 0; y < h && !anyA; y++) for (int x = 0; x < w; x++) if (px[y * st + x * 4 + 3] > 16) { anyA = true; break; }
+            if (!anyA)   // no alpha channel at all: the picture sits on black, so use brightness as the cut-out
+            {
+                for (int y = 0; y < h; y++) for (int x = 0; x < w; x++)
+                {
+                    int i = y * st + x * 4; int m = Math.Max(px[i], Math.Max(px[i + 1], px[i + 2]));
+                    px[i + 3] = (byte)Math.Min(255, m * 3);
+                }
+                BitmapData wd = b.LockBits(new Rectangle(0, 0, w, h), ImageLockMode.WriteOnly, PixelFormat.Format32bppArgb);
+                Marshal.Copy(px, 0, wd.Scan0, px.Length); b.UnlockBits(wd);
+            }
+            int minx = w, miny = h, maxx = -1, maxy = -1, clear = 0;
+            for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) if (px[y * st + x * 4 + 3] <= 24) clear++;
+            bool solid = clear < w * h / 20;   // fully opaque canvas (black margin): cut by brightness instead
+            for (int y = 0; y < h; y++) for (int x = 0; x < w; x++)
+            {
+                int i = y * st + x * 4;
+                bool on = px[i + 3] > 24 && (!solid || Math.Max(px[i], Math.Max(px[i + 1], px[i + 2])) > 12);
+                if (on) { if (x < minx) minx = x; if (x > maxx) maxx = x; if (y < miny) miny = y; if (y > maxy) maxy = y; }
+            }
+            if (maxx < 0) return b;
+            int cw = maxx - minx + 1, ch = maxy - miny + 1, side = Math.Max(cw, ch);
+            const int N = 96;
+            Bitmap o = new Bitmap(N, N, PixelFormat.Format32bppArgb);
+            using (Graphics g = Graphics.FromImage(o))
+            using (ImageAttributes ia = new ImageAttributes())
+            {
+                ia.SetWrapMode(WrapMode.TileFlipXY);
+                g.InterpolationMode = InterpolationMode.HighQualityBicubic; g.PixelOffsetMode = PixelOffsetMode.Half; g.CompositingQuality = CompositingQuality.HighQuality;
+                float sc = (float)N / side, dw = cw * sc, dh = ch * sc;
+                g.DrawImage(b, new Rectangle((int)((N - dw) / 2), (int)((N - dh) / 2), (int)dw, (int)dh), minx, miny, cw, ch, GraphicsUnit.Pixel, ia);
+            }
+            b.Dispose();
+            // light sharpen of solid pixels
+            BitmapData od = o.LockBits(new Rectangle(0, 0, N, N), ImageLockMode.ReadWrite, PixelFormat.Format32bppArgb);
+            byte[] q = new byte[od.Stride * N]; Marshal.Copy(od.Scan0, q, 0, q.Length);
+            byte[] r2 = (byte[])q.Clone(); int s2 = od.Stride;
+            for (int y = 1; y < N - 1; y++) for (int x = 1; x < N - 1; x++)
+            {
+                int i0 = y * s2 + x * 4; if (r2[i0 + 3] < 250) continue;
+                for (int c = 0; c < 3; c++)
+                {
+                    int v = 5 * r2[i0 + c] - r2[i0 - 4 + c] - r2[i0 + 4 + c] - r2[i0 - s2 + c] - r2[i0 + s2 + c];
+                    v = r2[i0 + c] + (int)(0.6 * (v - r2[i0 + c]));
+                    q[i0 + c] = (byte)(v < 0 ? 0 : (v > 255 ? 255 : v));
+                }
+            }
+            Marshal.Copy(q, 0, od.Scan0, q.Length); o.UnlockBits(od);
+            return o;
+        }
+        catch { return b; }
     }
 
     void ForgetItem(string p) { icons.Remove(p); thumbs.Remove(p); isThumb.Remove(p); asked.Remove(p); }
@@ -6385,8 +6755,8 @@ public sealed class ShelfForm : Form
         }
         int last = Math.Min(items.Count, offset + MaxTiles);
         using (StringFormat cf = new StringFormat())
-        using (Pen ring = new Pen(accent, 3f))
-        using (Pen ringHot = new Pen(Color.FromArgb(255, Math.Min(255, accent.R + 70), Math.Min(255, accent.G + 70), Math.Min(255, accent.B + 70)), 3f))
+        using (Pen ring = new Pen(accent, 2f))
+        using (Pen ringHot = new Pen(Color.FromArgb(255, Math.Min(255, accent.R + 70), Math.Min(255, accent.G + 70), Math.Min(255, accent.B + 70)), 2f))
         using (SolidBrush fill = new SolidBrush(Color.FromArgb(34, 28, 54)))
         using (SolidBrush txt = new SolidBrush(Color.FromArgb(250, 250, 255)))
         using (SolidBrush red = new SolidBrush(Color.FromArgb(235, 40, 40)))
@@ -6397,32 +6767,43 @@ public sealed class ShelfForm : Form
                 Rectangle r = RingRect(i);
                 Rectangle t = TileRect(i);
                 bool missing = !File.Exists(items[i]) && !Directory.Exists(items[i]);
-                g.FillEllipse(fill, r);
-                g.DrawEllipse(i == hot ? ringHot : ring, r.X + 1, r.Y + 1, r.Width - 2, r.Height - 2);
+                using (GraphicsPath sq = RR(new RectangleF(r.X + 1f, r.Y + 1f, r.Width - 2f, r.Height - 2f), Rad)) { g.FillPath(fill, sq); g.DrawPath(i == hot ? ringHot : ring, sq); }
                 Bitmap big; bool thb = false;
                 if (thumbs.TryGetValue(items[i], out big)) thb = isThumb[items[i]]; else { big = null; AskBig(items[i]); }
                 if (big != null && thb)
                 {
-                    using (GraphicsPath cp = new GraphicsPath())
+                    using (GraphicsPath cp = RR(new RectangleF(r.X + 2f, r.Y + 2f, r.Width - 4f, r.Height - 4f), Math.Max(0f, Rad - 1f)))
                     {
-                        cp.AddEllipse(r.X + 3, r.Y + 3, r.Width - 6, r.Height - 6);
                         GraphicsState s2 = g.Save();
                         g.SetClip(cp, CombineMode.Intersect);
                         int m = Math.Min(big.Width, big.Height);
-                        g.DrawImage(big, new Rectangle(r.X + 3, r.Y + 3, r.Width - 6, r.Height - 6), (big.Width - m) / 2, (big.Height - m) / 2, m, m, GraphicsUnit.Pixel);
+                        g.DrawImage(big, new Rectangle(r.X + 2, r.Y + 2, r.Width - 4, r.Height - 4), (big.Width - m) / 2, (big.Height - m) / 2, m, m, GraphicsUnit.Pixel);
                         g.Restore(s2);
                     }
                 }
-                else if (big != null) g.DrawImage(big, new Rectangle(r.X + (Ring - 40) / 2, r.Y + (Ring - 40) / 2, 40, 40));
-                else { Bitmap ic = IconFor(items[i]); if (ic != null) g.DrawImage(ic, new Rectangle(r.X + (Ring - 34) / 2, r.Y + (Ring - 34) / 2, 34, 34)); }
+                else
+                {
+                    int isz = (int)Math.Round(44 - 12 * rnd / 100.0);
+                    Bitmap src = big != null ? big : IconFor(items[i]);
+                    if (src != null)
+                    {
+                        using (GraphicsPath cp2 = RR(new RectangleF(r.X + 2f, r.Y + 2f, r.Width - 4f, r.Height - 4f), Math.Max(0f, Rad - 1f)))
+                        {
+                            GraphicsState s3 = g.Save();
+                            g.SetClip(cp2, CombineMode.Intersect);
+                            g.DrawImage(src, new Rectangle(r.X + (Ring - isz) / 2, r.Y + (Ring - isz) / 2, isz, isz));
+                            g.Restore(s3);
+                        }
+                    }
+                }
                 if (missing) g.DrawLine(Pens.Gray, r.X + 12, r.Bottom - 12, r.Right - 12, r.Y + 12);
                 g.DrawString(Short(items[i], (int)(12 * th)), small, txt, new RectangleF(t.X + 2, r.Bottom + 3, t.Width - 4, 14), cf);
                 if (i == hot)
                 {
                     Rectangle x = XRect(i);
                     using (GraphicsPath xp = RR(new RectangleF(x.X, x.Y, x.Width, x.Height), 4f)) g.FillPath(red, xp);
-                    g.DrawLine(Pens.White, x.X + 5, x.Y + 5, x.Right - 5, x.Bottom - 5);
-                    g.DrawLine(Pens.White, x.Right - 5, x.Y + 5, x.X + 5, x.Bottom - 5);
+                    g.DrawLine(Pens.White, x.X + 4, x.Y + 4, x.Right - 4, x.Bottom - 4);
+                    g.DrawLine(Pens.White, x.Right - 4, x.Y + 4, x.X + 4, x.Bottom - 4);
                 }
             }
             Rectangle cr = ClearRect();
@@ -6477,6 +6858,7 @@ public sealed class ShelfForm : Form
     protected override void OnMouseDown(MouseEventArgs e)
     {
         base.OnMouseDown(e);
+        if (e.Button == MouseButtons.Right) { StartZoom(e.Location); return; }
         if (e.Button != MouseButtons.Left) return;
         if (curO >= 0.9f && GripRect().Contains(ToPanel(e.Location)))
         {
@@ -6497,6 +6879,7 @@ public sealed class ShelfForm : Form
     protected override void OnMouseUp(MouseEventArgs e)
     {
         base.OnMouseUp(e);
+        if (e.Button == MouseButtons.Right) { StopZoom(); return; }
         if (e.Button != MouseButtons.Left) return;
         if (moving) { EndMove(); return; }
         int idx = downIdx;
@@ -6520,6 +6903,7 @@ public sealed class ShelfForm : Form
     protected override void OnMouseWheel(MouseEventArgs e)
     {
         base.OnMouseWheel(e);
+        if (zoomBmp != null) { zf = Math.Max(0.3f, Math.Min(3f, zf * (e.Delta > 0 ? 1.15f : 1f / 1.15f))); ShowZoom(); return; }   // wheel while holding right = zoom more / less
         int max = Math.Max(0, items.Count - MaxTiles);
         int n = Math.Max(0, Math.Min(max, offset + (e.Delta < 0 ? 1 : -1)));
         if (n != offset) { offset = n; Render(); }
@@ -6779,6 +7163,23 @@ function Get-ShelfErrTail {
 }
 function Get-ShelfHash { $sha = [Security.Cryptography.SHA256]::Create(); return ((([BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes([string]$script:ShelfCs)))) -replace '-', '').Substring(0, 16)) }
 # the shelf program is built from the text in this file: when the toolbox is newer than the installed shelf, it is rebuilt and restarted once
+function Get-ShelfStatus {
+    $o = ''
+    try {
+        $v = ''; try { $v = [string](Get-ItemProperty -LiteralPath 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' -Name 'EpicZoneShelf' -ErrorAction Stop).EpicZoneShelf } catch {}
+        $exe = $v.Trim('"')
+        if (-not $exe) { return 'Shelf is off.' }
+        if (-not (Test-Path -LiteralPath $exe)) { return 'Shelf program missing - press the refresh arrow next to the toggle.' }
+        $hf = Join-Path (Split-Path $exe) 'EpicZoneShelf.hash'; $cur = ''; if (Test-Path -LiteralPath $hf) { $cur = ([IO.File]::ReadAllText($hf)).Trim() }
+        $run = [bool](Get-Process -Name 'EpicZoneShelf' -ErrorAction SilentlyContinue)
+        $o = 'Built ' + (Get-Item -LiteralPath $exe).LastWriteTime.ToString('yyyy-MM-dd HH:mm:ss') + '   |   ' + $(if ($cur -eq (Get-ShelfHash)) { 'up to date' } else { 'OLD build - press the refresh arrow next to the toggle' }) + '   |   ' + $(if ($run) { 'running' } else { 'not running' })
+    } catch { $o = 'status: ' + $_.Exception.Message }
+    return $o
+}
+function Invoke-ShelfRebuild {
+    try { Say 'Rebuilding the shelf...'; Set-Shelf $true; if ($script:WinSw['Shelf']) { $script:WinSw['Shelf'].IsChecked = $true }; if ($script:ShStat) { $script:ShStat.Text = Get-ShelfStatus }; Say 'Shelf rebuilt and running' }
+    catch { $m = $_.Exception.Message; $tail = ''; try { $tail = (Get-Content -LiteralPath (Join-Path $env:APPDATA 'EpicZoneToolbox\shelf-build.log') -Tail 2 -ErrorAction Stop) -join ' / ' } catch {}; if ($script:ShStat) { $script:ShStat.Text = 'FAILED: ' + $m + '  ' + $tail }; Say ('Error: ' + $m) }
+}
 function Update-ShelfIfOld {
     try {
         if (-not (Test-Shelf)) { return }
@@ -7768,7 +8169,15 @@ function Build-ToolsExtras($h) {
     [void]$h.Children.Add($eeg)
     & $mkH 'DESKTOP SHELF' 'Keep files at hand: drop them on the shelf, keep the mouse on the edge handle for 2 seconds to open it, drop files or press Ctrl+V to paste a copied picture / file, drag out what you need, press x on a tile to remove it (x in the top corner quits). Toggle it off and on once after updating the toolbox.'
     $shg = New-Object Windows.Controls.Primitives.UniformGrid; $shg.Columns = 2
-    foreach ($w in @($ToolToggles | Where-Object { $_.cat -eq 'Desktop Shelf' })) { Add-ToolToggle $w $shg }
+    foreach ($w in @($ToolToggles | Where-Object { $_.cat -eq 'Desktop Shelf' })) {
+        $rp = New-Object Windows.Controls.StackPanel; $rp.Orientation = 'Horizontal'
+        Add-ToolToggle $w $rp
+        $rb = New-Object Windows.Controls.Button; $rb.Style = $win.FindResource('Ghost'); $rb.FontFamily = New-Object Windows.Media.FontFamily 'Segoe MDL2 Assets'
+        $rb.Content = [string][char]0xE72C; $rb.FontSize = 14; $rb.Width = 28; $rb.Height = 26; $rb.Margin = New-Object Windows.Thickness 0, 0, 4, 5
+        $rb.ToolTip = 'Rebuild the shelf program from this version and restart it'
+        $rb.Add_Click({ param($s, $e) Invoke-ShelfRebuild })
+        [void]$rp.Children.Add($rb); [void]$shg.Children.Add($rp)
+    }
     [void]$h.Children.Add($shg)
     $cr = New-Object Windows.Controls.WrapPanel; $cr.Margin = New-Object Windows.Thickness 2, 0, 0, 8
     $lc = New-Object Windows.Controls.TextBlock; $lc.Text = 'Shelf color'; $lc.FontSize = 10; $lc.Opacity = 0.7; $lc.VerticalAlignment = 'Center'; $lc.Margin = New-Object Windows.Thickness 0, 0, 8, 4; $lc.Foreground = $bc.ConvertFromString('#E6E6E6')
@@ -7808,6 +8217,7 @@ function Build-ToolsExtras($h) {
     [void]$h.Children.Add($sr)
     Add-ShelfNumRow $h 'Tray thickness' 'x  (1 = normal, up to 3)  width of the open shelf' 'shelf.thick' 1 1 3 $false
     Add-ShelfNumRow $h 'Handle thickness' 'x  (1 = normal, up to 3)  the bar you hover over' 'shelf.handle' 2 1 3 $false
+    Add-ShelfNumRow $h 'Corner roundness' '0 = sharp square, 100 = round' 'shelf.round' 28 0 100 $true
     Add-ShelfNumRow $h 'Open delay' 'ms  (0 - 3000)  hover time before it opens' 'shelf.delay' 80 0 3000 $true
     & $mkH 'PASTEBIN UPLOADER' 'Right-click a text file > Upload to Pastebin (shortcut below for selected text). Save your API key first; the account row (optional) is for private pastes.'
     [void]$h.Children.Add((New-PbKeyBar))
